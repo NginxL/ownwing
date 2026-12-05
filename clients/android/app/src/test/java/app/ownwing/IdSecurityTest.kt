@@ -209,6 +209,34 @@ class IdSecurityTest {
         server.shutdown()
     }
 
+    @Test fun revoking_a_device_sends_the_device_id() = runBlocking {
+        val server = MockWebServer()
+        val requests = mutableListOf<RecordedRequest>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/oauth/token" -> MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json")
+                        .setBody("""{"access_token":"hat_1","token_type":"Bearer","expires_in":600,"refresh_token":"hrt_2"}""")
+                    "/api/devices" -> {
+                        requests += request
+                        MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        val id = OwnWingID(server.url("/"), MemoryStore().also { it.save(OwnWingID.CREDENTIAL, "hrt_1") })
+
+        id.revokeDevice("dev_2")
+
+        assertEquals(1, requests.size)
+        assertEquals("DELETE", requests.single().method)
+        assertEquals("/api/devices", requests.single().path)
+        assertEquals("""{"id":"dev_2"}""", requests.single().body.readUtf8())
+        server.shutdown()
+    }
+
     @Test fun accounts_park_and_restore_each_persons_keys() {
         val store = MemoryStore()
         val accounts = Accounts(store, store)

@@ -43,6 +43,7 @@ import app.ownwing.core.t
 import app.ownwing.ui.PlainIcon
 import app.ownwing.ui.AppMark
 import app.ownwing.ui.Avatar
+import app.ownwing.ui.ConfirmDialog
 import app.ownwing.ui.CookieAvatar
 import app.ownwing.ui.EmptyState
 import app.ownwing.ui.ErrorBanner
@@ -279,33 +280,92 @@ private fun AppPage(app: AppModel, nav: Nav, m: ModuleID) {
 
 private fun date(ms: Double?): String = ms?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it.toLong())) } ?: "—"
 
+private data class SignOutTarget(val id: String, val title: String, val thisPhone: Boolean)
+
 @Composable
 private fun DevicesPage(app: AppModel) {
     val a = app.account
+    val scope = rememberCoroutineScope()
+    var signingOut by remember { mutableStateOf<SignOutTarget?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     if (a == null) {
         LoadingState()
         return
     }
+
+    fun revoke(target: SignOutTarget) {
+        scope.launch {
+            try {
+                app.ownwingID.revokeDevice(target.id)
+                signingOut = null
+                if (target.thisPhone) app.signOut() else app.refreshAccount()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                signingOut = null
+                error = e.message ?: e.toString()
+            }
+        }
+    }
+
     a.thisDevice?.let { d ->
-        OwnWingGroup(header = t("android.settings.devices.this", "This phone")) { DeviceRow(d) }
+        OwnWingGroup(header = t("android.settings.devices.this", "This phone")) {
+            DeviceRow(d, onClick = {
+                signingOut = SignOutTarget(d.id, d.name, thisPhone = true)
+            })
+        }
     }
     OwnWingGroup(
         header = t("android.settings.devices.others", "Other devices and browsers"),
-        footer = t("android.settings.devices.manage_footer", "Sign a device out at OwnWing ID in a browser, at {host}.", mapOf("host" to app.ownwingIDHost)),
+        footer = t(
+            "android.settings.devices.manage_footer",
+            "Signing one out ends its OwnWing ID sign-in, so it needs to sign in again. In a browser, an app already open keeps its own session until it runs out.",
+        ),
     ) {
         val others = a.others
         val browsers = a.browsers ?: emptyList()
         if (others.isEmpty() && browsers.isEmpty()) OwnWingRow(t("android.settings.devices.nowhere", "Nowhere else."))
-        others.forEachIndexed { i, d -> DeviceRow(d) }
-        browsers.forEachIndexed { i, b ->
-            OwnWingRow(t("android.settings.devices.browser_on", "{browser} on {device}", mapOf("browser" to b.browser, "device" to DeviceKind.name(b.device))), value = date(b.lastUsedAt ?: b.createdAt))
+        others.forEachIndexed { i, d ->
+            DeviceRow(d, onClick = { signingOut = SignOutTarget(d.id, d.name, thisPhone = false) })
         }
+        browsers.forEachIndexed { i, b ->
+            val title = t(
+                "android.settings.devices.browser_on",
+                "{browser} on {device}",
+                mapOf("browser" to b.browser, "device" to DeviceKind.name(b.device)),
+            )
+            OwnWingRow(
+                title,
+                value = date(b.lastUsedAt ?: b.createdAt),
+                onClick = { signingOut = SignOutTarget(b.id, title, thisPhone = false) },
+            )
+        }
+    }
+    error?.let { ErrorBanner(it) }
+    signingOut?.let { target ->
+        ConfirmDialog(
+            title = t("android.settings.devices.sign_out_title", "Sign {device} out of OwnWing?", mapOf("device" to target.title)),
+            text = if (target.thisPhone) {
+                t("android.settings.sign_out_message", "Every app on this phone signs out. Your files stay on your server.")
+            } else {
+                t("android.settings.devices.sign_out_message", "It will need to sign in again.")
+            },
+            confirm = t("android.settings.sign_out", "Sign Out"),
+            cancel = t("android.settings.cancel", "Cancel"),
+            onConfirm = { revoke(target) },
+            onDismiss = { signingOut = null },
+        )
     }
 }
 
 @Composable
-private fun DeviceRow(d: Device) {
-    OwnWingRow(d.name, value = "${DeviceKind.name(d.kind)} · ${date(d.lastUsedAt ?: d.createdAt)}", icon = { PlainIcon(Sym.Devices) })
+private fun DeviceRow(d: Device, onClick: () -> Unit) {
+    OwnWingRow(
+        d.name,
+        value = "${DeviceKind.name(d.kind)} · ${date(d.lastUsedAt ?: d.createdAt)}",
+        icon = { PlainIcon(Sym.Devices) },
+        onClick = onClick,
+    )
 }
 
 @Composable
