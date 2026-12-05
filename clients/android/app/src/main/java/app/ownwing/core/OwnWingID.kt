@@ -227,6 +227,11 @@ class OwnWingID(
     /** Who is signed in, their apps and devices (`packages/contracts/auth/account.json`). */
     suspend fun account(): Account = data(call("GET", "/api/account"))
 
+    /** Signs one app session or browser out; the server revokes its tokens. */
+    suspend fun revokeDevice(id: String) {
+        call("DELETE", "/api/devices", buildJsonObject { put("id", id) })
+    }
+
     /** Every app this person may open, at its public address (`packages/contracts/auth/apps.json`). */
     suspend fun apps(): List<AppEntry> = data<AppList>(call("GET", "/api/apps")).apps
 
